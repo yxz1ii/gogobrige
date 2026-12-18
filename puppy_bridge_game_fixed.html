@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小狗造橋大冒險</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:14px;background:linear-gradient(135deg,#dff5ff,#fff0dc);font-family:system-ui,"Microsoft JhengHei",sans-serif;color:#29445a}
+.wrap{width:min(960px,100%);padding:16px;background:#ffffffed;border-radius:22px;box-shadow:0 15px 45px #50758a2b}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 4px 12px}
+h1{font-size:clamp(20px,4vw,30px);margin:0}
+.score{background:#fff0c8;border-radius:30px;padding:9px 15px;font-weight:800;white-space:nowrap}
+.stage{position:relative;overflow:hidden;border-radius:16px;background:#a6dff5}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:18px;background:#18344b55;text-align:center}
+.panel{max-width:400px;width:100%;background:#fffffff2;border-radius:20px;padding:22px;box-shadow:0 10px 30px #20384930}
+.panel h2{margin:0 0 8px;font-size:25px}
+.panel p{line-height:1.7;margin:8px 0 16px}
+button{border:0;border-radius:30px;background:#ff986c;color:white;font-weight:800;font-size:17px;padding:12px 26px;cursor:pointer;box-shadow:0 4px 0 #d87951}
+button:active{transform:translateY(2px);box-shadow:0 2px 0 #d87951}
+.help{text-align:center;color:#597286;font-size:14px;line-height:1.7;margin:12px 3px 2px}
+@media(max-width:520px){.wrap{padding:9px;border-radius:16px}.score{padding:7px 10px;font-size:14px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header><h1>🐶 小狗造橋大冒險</h1><div class="score">⭐ 平台：<span id="score">0</span> / 30</div></header>
+<div class="stage">
+<canvas id="game" width="900" height="520" aria-label="小狗造橋遊戲"></canvas>
+<div class="overlay" id="overlay">
+ <div class="panel">
+  <h2 id="panelTitle">準備出發！</h2>
+  <p id="panelText">按住畫面讓橋慢慢伸長，放開後橋會向前放下。<br>幫小狗通過30個平台，回家和夥伴團聚吧！</p>
+  <button id="startBtn">開始遊戲</button>
+ </div>
+</div>
+</div>
+<p class="help">操作：按住畫面造橋，放開後小狗會自動前進。<br>每5個平台造橋速度增加0.5倍；每10個平台天空換色；每個平台都有不同水果！</p>
+</main>
+<script>
+(() => {
+'use strict';
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score');
+const overlay=document.getElementById('overlay');
+const panelTitle=document.getElementById('panelTitle');
+const panelText=document.getElementById('panelText');
+const startBtn=document.getElementById('startBtn');
+const W=900,H=520,GROUND=390;
+const fruits=['🍎','🍌','🍊','🍇','🍓','🍐','🍉','🍍','🥝','🍒'];
+const palettes=[
+ [[91,177,226],[39,88,143],[211,241,250],[255,190,153]],
+ [[255,179,119],[117,91,168],[255,226,178],[194,178,236]],
+ [[92,190,169],[38,117,142],[207,244,218],[159,218,237]],
+ [[232,145,181],[104,91,157],[255,215,222],[191,190,239]]
+];
+let state='ready',score=0,platforms=[],dog={x:0,y:0,walk:0};
+let bridge=null,buildLength=0,buildOrigin=0,camera=0,skyClock=0,lastTime=0;
+let clouds=[], fruitTreat=null;
+function rand(a,b){return a+Math.random()*(b-a)}
+function newClouds(){clouds=Array.from({length:7},(_,i)=>({x:i*160+30,y:55+(i%3)*42,s:.7+(i%3)*.18}))}
+function addPlatform(){
+ const prev=platforms[platforms.length-1];
+ const gap=rand(95,235),width=rand(105,165);
+ platforms.push({x:prev.x+prev.w+gap,w:width});
+}
+function startGame(){
+ score=0;scoreEl.textContent='0';camera=0;skyClock=0;fruitTreat=null;
+ platforms=[{x:55,w:185}];addPlatform();
+ dog={x:120,y:0,walk:0};bridge=null;buildLength=0;state='playing';
+ newClouds();overlay.style.display='none';
+}
+function beginBuild(e){
+ if(state!=='playing'||bridge)return;
+ e.preventDefault();
+ state='building';buildLength=0;
+ buildOrigin=platforms[platforms.length-2].x+platforms[platforms.length-2].w;
+}
+function releaseBuild(e){
+ if(state!=='building')return;
+ if(e)e.preventDefault();
+ bridge={x:buildOrigin,length:buildLength,angle:0};
+ state='lowering';
+}
+canvas.addEventListener('pointerdown',beginBuild);
+window.addEventListener('pointerup',releaseBuild);
+window.addEventListener('pointercancel',releaseBuild);
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+startBtn.addEventListener('click',startGame);
+
+function showFail(){
+ state='over';panelTitle.textContent='哎呀！再試一次吧！';
+ panelText.innerHTML=`小狗這次沒有順利抵達平台。<br>你成功通過了 <b>${score}</b> 個平台！`;
+ startBtn.textContent='重新開始';overlay.style.display='flex';
+}
+function showHome(){
+ state='home';overlay.style.display='flex';
+ panelTitle.textContent='🎉 小狗回家了！';
+ panelText.innerHTML='太棒了！成功通過30個平台！<br>小狗和所有夥伴快樂地團聚了！';
+ startBtn.textContent='再玩一次';
+}
+function onLanding(){
+ score++;scoreEl.textContent=String(score);
+ const landed=platforms[platforms.length-1];
+ dog.x=landed.x+Math.min(35,landed.w/3);
+ bridge=null;buildLength=0;
+ if(score>=30){showHome();return}
+ // 水果只在每 10 個平台出現一次，小狗會自動吃掉
+ if(score%10===0){
+  fruitTreat={emoji:fruits[Math.floor(Math.random()*fruits.length)],timer:1.5};
+ }else{
+  fruitTreat=null;
+ }
+ addPlatform();state='playing';
+}
+function update(dt){
+ skyClock+=dt;
+ clouds.forEach(c=>{c.x-=dt*7;if(c.x<-100)c.x=W+70});
+ if(state==='building'){
+  const multiplier=1+Math.floor(score/5)*.5;
+  buildLength=Math.min(500,buildLength+180*multiplier*dt);
+ }
+ if(state==='lowering'&&bridge){
+  bridge.angle=Math.min(Math.PI/2,bridge.angle+2.4*dt);
+  if(bridge.angle>=Math.PI/2)state='crossing';
+ }
+ if(state==='crossing'&&bridge){
+  dog.x+=245*dt;dog.walk+=dt*12;
+  const end=bridge.x+bridge.length;
+  if(dog.x+12>=end){
+   const target=platforms[platforms.length-1];
+   if(end>=target.x+3&&end<=target.x+target.w-3)onLanding();
+   else state='falling';
+  }
+ }
+ if(state==='falling'){
+  dog.y+=360*dt;dog.x+=55*dt;
+  if(dog.y>185)showFail();
+ }
+ if(state==='playing')dog.walk+=dt*2;
+ if(fruitTreat){
+  fruitTreat.timer-=dt;
+  if(fruitTreat.timer<=0)fruitTreat=null;
+ }
+ const desired=Math.max(0,dog.x-430);
+ camera+=(desired-camera)*Math.min(1,dt*4);
+}
+function color(a,b,t){return `rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*t)).join(',')})`}
+function cloud(x,y,s){
+ ctx.save();ctx.translate(x,y);ctx.scale(s,s);ctx.fillStyle='#ffffffd9';
+ ctx.beginPath();ctx.arc(0,8,18,0,Math.PI*2);ctx.arc(22,0,24,0,Math.PI*2);ctx.arc(47,9,18,0,Math.PI*2);ctx.roundRect(-14,8,78,22,12);ctx.fill();ctx.restore();
+}
+function drawSky(){
+ const p=palettes[Math.floor(score/10)%palettes.length],phase=(Math.sin(skyClock*.05)+1)/2;
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,color(p[0],p[1],phase*.65));g.addColorStop(1,color(p[2],p[3],phase*.4));
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ const sx=130+(Math.sin(skyClock*.025)+1)*300,sy=105+Math.sin(skyClock*.04)*15;
+ ctx.fillStyle='#fff4c7';ctx.globalAlpha=.25;ctx.beginPath();ctx.arc(sx,sy,48,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;ctx.beginPath();ctx.arc(sx,sy,24,0,Math.PI*2);ctx.fill();
+ clouds.forEach(c=>cloud(c.x,c.y,c.s));
+ ctx.fillStyle='#6babb055';ctx.beginPath();ctx.moveTo(0,365);
+ for(let x=0;x<W;x+=90)ctx.quadraticCurveTo(x+45,315+Math.sin(x*.02)*15,x+90,365);
+ ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
+}
+function rr(x,y,w,h,r,fill){ctx.fillStyle=fill;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function drawDog(x,y){
+ ctx.save();ctx.translate(x,y+Math.sin(dog.walk)*1.5);
+ ctx.strokeStyle='#98603c';ctx.lineWidth=7;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-21,-22);ctx.quadraticCurveTo(-39,-40,-31,-47);ctx.stroke();
+ rr(-29,-31,48,27,13,'#d99555');
+ const step=state==='crossing'?Math.sin(dog.walk)*5:0;
+ rr(-22,-10+step,9,15,4,'#98603c');rr(4,-10-step,9,15,4,'#98603c');
+ ctx.fillStyle='#e9ad70';ctx.beginPath();ctx.arc(19,-34,20,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#98603c';ctx.beginPath();ctx.ellipse(7,-48,7,15,-.35,0,Math.PI*2);ctx.ellipse(29,-49,7,14,.35,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#fff0d8';ctx.beginPath();ctx.ellipse(29,-28,13,9,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#342c2a';ctx.beginPath();ctx.arc(38,-31,3.5,0,Math.PI*2);ctx.arc(23,-39,2.5,0,Math.PI*2);ctx.fill();
+ ctx.strokeStyle='#f06e78';ctx.lineWidth=4;ctx.beginPath();ctx.arc(13,-23,12,.1,2.6);ctx.stroke();ctx.restore();
+}
+function drawBridge(){
+ if(!bridge)return;
+ const x=bridge.x-camera;
+ ctx.save();ctx.translate(x,GROUND);ctx.rotate(bridge.angle);
+ ctx.fillStyle='#a96f42';ctx.fillRect(0,-bridge.length,9,bridge.length);
+ ctx.fillStyle='#d79b60';ctx.fillRect(0,-bridge.length,9,5);
+ ctx.strokeStyle='#e8b77d';ctx.lineWidth=2;
+ for(let y=-20;y>-bridge.length;y-=22){ctx.beginPath();ctx.moveTo(1,y);ctx.lineTo(8,y);ctx.stroke()}
+ ctx.restore();
+}
+function drawHome(){
+ const x=W/2-180,y=230;
+ rr(x,y,360,160,14,'#f3d49e');
+ ctx.fillStyle='#d97868';ctx.beginPath();ctx.moveTo(x-24,y+8);ctx.lineTo(W/2,y-105);ctx.lineTo(x+384,y+8);ctx.closePath();ctx.fill();
+ rr(W/2-29,y+72,58,88,8,'#95634c');rr(x+28,y+42,68,48,7,'#9eddf4');rr(x+264,y+42,68,48,7,'#9eddf4');
+ ctx.font='43px sans-serif';ctx.textAlign='center';
+ ['🐕','🐩','🐶','🦮','🐕‍🦺','🐶'].forEach((v,i)=>ctx.fillText(v,x+25+i*62,y+208+(i%2)*5));
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);drawSky();
+ platforms.forEach(p=>{
+  const x=p.x-camera;if(x+p.w<0||x>W)return;
+  rr(x,GROUND,p.w,H-GROUND+30,8,'#8b654d');rr(x,GROUND,p.w,15,7,'#68bd72');
+ });
+ if(fruitTreat){
+  const progress=1.5-fruitTreat.timer;
+  const scale=progress<.55?1+progress*.45:Math.max(.15,1-(progress-.55)*1.05);
+  ctx.save();ctx.translate(dog.x-camera+25,GROUND-83-Math.sin(progress*9)*7);
+  ctx.scale(scale,scale);ctx.font='34px sans-serif';ctx.textAlign='center';
+  ctx.fillText(fruitTreat.emoji,0,0);ctx.restore();
+  ctx.font='bold 15px sans-serif';ctx.textAlign='center';ctx.fillStyle='#fff';
+  ctx.fillText('好吃！',dog.x-camera+25,GROUND-120);
+ }
+ if(state==='building'){
+  const x=buildOrigin-camera;ctx.fillStyle='#a96f42';ctx.fillRect(x,GROUND-buildLength,9,buildLength);
+  ctx.fillStyle='#d79b60';ctx.fillRect(x,GROUND-buildLength,9,5);
+ }else drawBridge();
+ drawDog(dog.x-camera,GROUND-13+dog.y);
+ if(state==='home')drawHome();
+ ctx.textAlign='center';ctx.font='bold 18px sans-serif';ctx.fillStyle='#ffffffed';
+ if(state==='building')ctx.fillText(`長按造橋中　${(1+Math.floor(score/5)*.5).toFixed(1)} 倍速度`,W/2,38);
+ else if(state==='playing')ctx.fillText('長按畫面開始造橋',W/2,38);
+ if(state==='home')ctx.fillText('🏡 歡迎回家！',W/2,35);
+}
+function frame(t){
+ const dt=Math.min((t-lastTime)/1000||0,.035);lastTime=t;
+ if(state!=='ready'&&state!=='over'&&state!=='home')update(dt);
+ draw();requestAnimationFrame(frame);
+}
+newClouds();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
